@@ -236,6 +236,17 @@ var tpnInterpreter = (function() {
         }
 
         advance();
+        // If followed by (, treat as a function call (user-defined procedure)
+        if (at(TT.LPAREN)) {
+          var fargs = [];
+          advance(); // (
+          if (!at(TT.RPAREN)) {
+            fargs.push(parseExpr());
+            while (at(TT.COMMA)) { advance(); fargs.push(parseExpr()); }
+          }
+          expect(TT.RPAREN);
+          return CallNode(name, fargs);
+        }
         return IdNode(name);
       }
       throw new Error('Unexpected: ' + (tokens[pos] ? JSON.stringify(tokens[pos]) : 'end'));
