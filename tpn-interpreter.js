@@ -159,7 +159,8 @@ var tpnInterpreter = (function() {
     function parseComparison() {
       var left = parseAddSub();
       while (at(TT.GT) || at(TT.LT) || at(TT.EQ)) {
-        var op = advance().type === TT.GT ? '>' : (tokens[pos-1].type === TT.LT ? '<' : '=');
+        var tok = advance();
+        var op = tok.type === TT.GT ? '>' : (tok.type === TT.LT ? '<' : '=');
         left = BinNode(op, left, parseAddSub());
       }
       return left;
@@ -272,7 +273,7 @@ var tpnInterpreter = (function() {
       } else {
         var count = funcArgCount(name);
         for (var i = 0; i < count; i++) {
-          args.push(parseUnary());
+          args.push(parseExpr());
         }
       }
       return CallNode(name, args);
@@ -1001,7 +1002,7 @@ var tpnInterpreter = (function() {
           var to = evalExpr(node.to, scope);
           for (var fi = from; fi <= to; fi++) {
             if (stopRequested) return;
-            scope.set(node.variable, fi);
+            scope.setLocal(node.variable, fi);
             var r7 = yield* execBlock(node.body, scope);
             if (r7 instanceof ReturnSignal) return r7;
           }
@@ -1013,7 +1014,7 @@ var tpnInterpreter = (function() {
           if (!Array.isArray(list)) throw new Error('REPEAT FOR ... IN requires a list');
           for (var li = 0; li < list.length; li++) {
             if (stopRequested) return;
-            scope.set(node.variable, list[li]);
+            scope.setLocal(node.variable, list[li]);
             var r8 = yield* execBlock(node.body, scope);
             if (r8 instanceof ReturnSignal) return r8;
           }
@@ -1116,13 +1117,13 @@ var tpnInterpreter = (function() {
         return;
       }
 
-      // User-defined procedure
+      // User-defined procedure (statement context — RETURN terminates the callee, not the caller)
       var proc = procedures[name];
       if (proc) {
         var childScope = globalScope.createChild();
         bindParams(proc.params, args, childScope);
-        var r2 = yield* execBlock(proc.body, childScope);
-        if (r2 instanceof ReturnSignal) return r2;
+        yield* execBlock(proc.body, childScope);
+        // ReturnSignal from callee is consumed here — it should NOT propagate to the caller
         return;
       }
 
