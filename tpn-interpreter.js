@@ -497,24 +497,9 @@ var tpnInterpreter = (function() {
       ep.advance();
       if (ep.atEnd()) {
         // Block THEN — body is in children
-        // Check if children contain ELSE
-        var thenChildren = [];
-        var elseChildren = [];
-        var inElse = false;
-        for (var ci = 0; ci < node.children.length; ci++) {
-          var childText = node.children[ci].text.trim().toUpperCase();
-          if (childText === 'THEN') continue;
-          if (childText === 'ELSE') { inElse = true; continue; }
-          if (inElse) {
-            elseChildren.push(node.children[ci]);
-          } else {
-            thenChildren.push(node.children[ci]);
-          }
-        }
-        thenBranch = parseNodeList(thenChildren);
-        if (elseChildren.length > 0) {
-          elseBranch = parseNodeList(elseChildren);
-        }
+        var parsed = splitIfChildren(node.children);
+        thenBranch = parseNodeList(parsed.thenNodes);
+        if (parsed.elseNodes.length > 0) elseBranch = parseNodeList(parsed.elseNodes);
       } else {
         // Inline THEN — parse rest of line
         var thenStmts = [parseInlineStmt(ep)];
@@ -526,21 +511,47 @@ var tpnInterpreter = (function() {
       }
     } else {
       // Block form without inline THEN — children contain THEN/ELSE blocks
-      var thenChildren2 = [];
-      var elseChildren2 = [];
-      var inElse2 = false;
-      for (var ci2 = 0; ci2 < node.children.length; ci2++) {
-        var ct = node.children[ci2].text.trim().toUpperCase();
-        if (ct === 'THEN') continue;
-        if (ct === 'ELSE') { inElse2 = true; continue; }
-        if (inElse2) elseChildren2.push(node.children[ci2]);
-        else thenChildren2.push(node.children[ci2]);
-      }
-      thenBranch = parseNodeList(thenChildren2);
-      if (elseChildren2.length > 0) elseBranch = parseNodeList(elseChildren2);
+      var parsed2 = splitIfChildren(node.children);
+      thenBranch = parseNodeList(parsed2.thenNodes);
+      if (parsed2.elseNodes.length > 0) elseBranch = parseNodeList(parsed2.elseNodes);
     }
 
     return { stmt: IfNode(cond, thenBranch, elseBranch), nextIdx: idx + 1 };
+  }
+
+  // Split IF's children into THEN and ELSE node lists,
+  // handling both cases where THEN/ELSE are standalone nodes with their own children
+  // and where they are inline siblings
+  function splitIfChildren(children) {
+    var thenNodes = [];
+    var elseNodes = [];
+    var inElse = false;
+
+    for (var i = 0; i < children.length; i++) {
+      var ct = children[i].text.trim().toUpperCase();
+      if (ct === 'THEN') {
+        // THEN node — its children become the then-body
+        if (children[i].children.length > 0) {
+          thenNodes = thenNodes.concat(children[i].children);
+        }
+        continue;
+      }
+      if (ct === 'ELSE') {
+        inElse = true;
+        // ELSE node — its children become the else-body
+        if (children[i].children.length > 0) {
+          elseNodes = elseNodes.concat(children[i].children);
+        }
+        continue;
+      }
+      if (inElse) {
+        elseNodes.push(children[i]);
+      } else {
+        thenNodes.push(children[i]);
+      }
+    }
+
+    return { thenNodes: thenNodes, elseNodes: elseNodes };
   }
 
   function parseInlineStmt(ep) {
