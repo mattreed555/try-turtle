@@ -35,7 +35,7 @@
       ctx.putImageData(ctx.createImageData(canvas.width, canvas.height), 0, 0);
       saveBackground();
     }
-    
+
     function getDataURL() {
       return dataURL;
     }
@@ -58,6 +58,13 @@
     const width = canvasPen.width,
       height = canvasPen.height;
 
+    // Internal state uses canvas coordinates.
+    // Canvas: (0,0) top-left; TPN: (0,0) center, y-up
+    // TPN x = canvas_x - width/2; TPN y = height/2 - canvas_y
+    // rotation: internal angle where 90=North, 0=East (canvas math convention)
+    // TPN heading: 0=North, 90=East
+    // Conversion: rotation = 90 - heading; heading = 90 - rotation (mod 360)
+
     let point = {
         x: width / 2,
         y: height / 2
@@ -70,13 +77,14 @@
       return 2 * Math.PI * (r / 360);
     }
 
+    function normalizeAngle(a) {
+      a = a % 360;
+      if (a < 0) a += 360;
+      return a;
+    }
+
     function addAngle(currentRotation, angle) {
-      let newRotation = currentRotation + (angle % 360);
-      if (newRotation < 0) {
-        return newRotation + 360;
-      } else {
-        return newRotation;
-      }
+      return normalizeAngle(currentRotation + angle);
     }
 
     function transform(point, rotation, distance) {
@@ -92,7 +100,7 @@
         const TURTLE_SIZE = 5;
         const TURTLE_WING_SIZE = 11;
         const TURTLE_WING_ANGLE = 160;
-        
+
         const pointA = transform(point, rotation, TURTLE_SIZE),
           pointB = transform(pointA, addAngle(rotation, -TURTLE_WING_ANGLE), TURTLE_WING_SIZE),
           pointC = transform(pointA, addAngle(rotation, TURTLE_WING_ANGLE), TURTLE_WING_SIZE);
@@ -111,6 +119,10 @@
 
     function clearScreen() {
       canvasPen.clear();
+      point = { x: width / 2, y: height / 2 };
+      rotation = 90;
+      is_up = false;
+      is_shown = true;
       drawTurtle(point);
     }
 
@@ -131,7 +143,7 @@
       is_shown = false;
       drawTurtle(point);
     }
-    
+
     function getNextPoint(point, rotation, distance, doWrap) {
       let stepDistance = distance;
       let drawToPoint = transform(point, rotation, distance);
@@ -149,13 +161,9 @@
             stepDistance = Math.abs(maxX - point.x) / Math.abs(cosRotation);
             drawToPoint = transform(point, rotation, stepDistance);
             let wrapY = drawToPoint.y;
-            // Wrap y-coordinate if needed
             while (wrapY > maxY) wrapY -= (maxY - minY + 1);
             while (wrapY < minY) wrapY += (maxY - minY + 1);
-            newPoint = {
-              y: wrapY,
-              x: minX
-            };
+            newPoint = { y: wrapY, x: minX };
             hadToWrap = true;
           }
         }
@@ -165,13 +173,9 @@
             stepDistance = Math.abs(minX - point.x) / Math.abs(cosRotation);
             drawToPoint = transform(point, rotation, stepDistance);
             let wrapY = drawToPoint.y;
-            // Wrap y-coordinate if needed
             while (wrapY > maxY) wrapY -= (maxY - minY + 1);
             while (wrapY < minY) wrapY += (maxY - minY + 1);
-            newPoint = {
-              y: wrapY,
-              x: maxX
-            };
+            newPoint = { y: wrapY, x: maxX };
             hadToWrap = true;
           }
         }
@@ -181,13 +185,9 @@
             stepDistance = Math.abs(maxY - point.y) / Math.abs(sinRotation);
             drawToPoint = transform(point, rotation, stepDistance);
             let wrapX = drawToPoint.x;
-            // Wrap x-coordinate if needed
             while (wrapX > maxX) wrapX -= (maxX - minX + 1);
             while (wrapX < minX) wrapX += (maxX - minX + 1);
-            newPoint = {
-              x: wrapX,
-              y: minY
-            };
+            newPoint = { x: wrapX, y: minY };
             hadToWrap = true;
           }
         }
@@ -197,19 +197,14 @@
             stepDistance = Math.abs(minY - point.y) / Math.abs(sinRotation);
             drawToPoint = transform(point, rotation, stepDistance);
             let wrapX = drawToPoint.x;
-            // Wrap x-coordinate if needed
             while (wrapX > maxX) wrapX -= (maxX - minX + 1);
             while (wrapX < minX) wrapX += (maxX - minX + 1);
-            newPoint = {
-              x: wrapX,
-              y: maxY
-            };
+            newPoint = { x: wrapX, y: maxY };
             hadToWrap = true;
           }
         }
-        
       }
-      
+
       return Object.freeze({
         distanceTraveled: stepDistance,
         drawTo: drawToPoint,
@@ -217,26 +212,32 @@
         goTo: newPoint
       });
     }
-    
-    
+
     function forward(distance, offset) {
       if (!offset) {
         offset = 0;
       }
-      let distanceLeft = distance;
+
+      // Handle negative distance by reversing direction
+      var actualOffset = offset;
+      var actualDist = distance;
+      if (distance < 0) {
+        actualDist = -distance;
+        actualOffset = offset + 180;
+      }
+
+      let distanceLeft = actualDist;
       let iterations = 0;
-      const maxIterations = 1000; // Prevent infinite loops
-      
+      const maxIterations = 1000;
+
       while (distanceLeft > 0.1 && iterations < maxIterations) {
-        const nextStep = getNextPoint(point, rotation + (offset), distanceLeft, true);
+        const nextStep = getNextPoint(point, rotation + actualOffset, distanceLeft, true);
         drawTo(nextStep.drawTo);
         if (nextStep.wrap) {
           point = nextStep.goTo;
         }
         distanceLeft = distanceLeft - nextStep.distanceTraveled;
         iterations++;
-        
-        // Safety check for infinite loops
         if (nextStep.distanceTraveled <= 0) {
           break;
         }
@@ -257,9 +258,50 @@
       left(angle * -1);
     }
 
+    // TPN heading = (90 - rotation + 360) % 360
+    function getHeading() {
+      return normalizeAngle(90 - rotation);
+    }
+
+    // Set TPN heading: rotation = (90 - heading + 360) % 360
+    function setHeading(heading) {
+      rotation = normalizeAngle(90 - heading);
+      drawTurtle(point);
+    }
+
+    // TPN coords: x = canvas_x - width/2, y = height/2 - canvas_y
+    function getX() {
+      return point.x - width / 2;
+    }
+
+    function getY() {
+      return height / 2 - point.y;
+    }
+
+    // Set position from TPN coords
+    function setXY(tx, ty) {
+      var newPoint = {
+        x: width / 2 + tx,
+        y: height / 2 - ty
+      };
+      drawTo(newPoint);
+      drawTurtle(point);
+    }
+
+    // Save/restore full state [x, y, heading]
+    function setTurtleState(state) {
+      point = {
+        x: width / 2 + state[0],
+        y: height / 2 - state[1]
+      };
+      rotation = normalizeAngle(90 - state[2]);
+      drawTurtle(point);
+    }
+
     drawTurtle(point);
-    
-    return function(command) {
+
+    // Command dispatcher
+    function execute(command) {
       switch (command.kind) {
         case "clearScreen":
           clearScreen();
@@ -288,267 +330,135 @@
         case "right":
           right(command.angle);
           break;
+        case "setHeading":
+          setHeading(command.angle);
+          break;
+        case "setXY":
+          setXY(command.x, command.y);
+          break;
+        case "setTurtle":
+          setTurtleState(command.state);
+          break;
+        case "print":
+          // Handled by the console integration, not the turtle
+          break;
+        case "error":
+          // Handled by the console integration
+          break;
         default:
           return false;
       }
-      
+
       downloadLink.href = canvasPen.getDataURL();
       downloadLink.download = "tryturtle.png";
-      
+
       return true;
-    };
-  }
-
-  function createEnvironment() {
-    function errorMessage(message) {
-      return Object.freeze({
-        kind: "error",
-        message: message
-      });
-    }
-
-    function done() {
-      return Object.freeze({
-        kind: "done"
-      });
-    }
-
-    function createError(message) {
-      let hasReturned = false;
-
-      return function() {
-        if (hasReturned) {
-          return done();
-        } else {
-          hasReturned = true;
-          return errorMessage(message);
-        }
-      };
-    }
-
-    function createNoArgs(name) {
-      return function() {
-        let hasReturned = false;
-
-        return function() {
-          if (hasReturned) {
-            return done();
-          } else {
-            hasReturned = true;
-            return Object.freeze({
-              kind: name
-            });
-          }
-        };
-      };
-    }
-
-    function createIntArg(name, intArgName) {
-      return function(parsedStructure) {
-        let hasReturned = false;
-        return function() {
-          if (hasReturned) {
-            return done();
-          } else {
-            hasReturned = true;
-            if (parsedStructure.args.length !== 1) {
-              return errorMessage("Missing Arguments.");
-            } else {
-              let returnValue = {
-                kind: name
-              };
-              returnValue[intArgName] = parseInt(parsedStructure.args[0], 10);
-              return Object.freeze(returnValue);
-            }
-          }
-        };
-      };
-    }
-
-    function block(childCommands, blockRepetitions, literals) {
-      let times = blockRepetitions,
-        blockLineLength = childCommands.length,
-        blockLine = 0,
-        blockLineInitialized = false,
-        executer;
-
-      return function() {
-        if (times > 0) {
-          if (!blockLineInitialized) {
-            blockLineInitialized = true;
-            executer = createExecuter(childCommands[blockLine], literals);
-          }
-          let result = executer();
-          if (result.kind === "done") {
-            blockLine = blockLine + 1;
-            if (blockLine > blockLineLength - 1) {
-              blockLine = 0;
-              times = times - 1;
-            }
-            if (times > 0) {
-              executer = createExecuter(childCommands[blockLine], literals);
-              result = executer();
-            }
-          }
-          return result;
-        } else {
-          return done();
-        }
-      };
-    }
-
-    function repeatBlock(parsedStructure, literals) {
-      if (parsedStructure.args.length !== 1) {
-        return createError("Missing Arguments.");
-      } else {
-        return block(
-          parsedStructure.childCommands,
-          parseInt(parsedStructure.args[0], 10),
-          literals
-        );
-      }
-    }
-
-    function toBlock(parsedStructure) {
-      if (parsedStructure.args.length < 1 || !parsedStructure.args[0]) {
-        return createError("Missing Arguments.");
-      } else {
-        bindings[parsedStructure.args[0].toUpperCase()] = function(
-          innerStructure,
-          innerLiterals
-        ) {
-          if (innerStructure.args.length !== parsedStructure.args.length - 1) {
-            return createError("Missing Arguments.");
-          }
-          innerLiterals = innerLiterals || {};
-          for (let i = 1; i < parsedStructure.args.length; i += 1) {
-            innerLiterals[parsedStructure.args[i]] = innerStructure.args[i - 1];
-          }
-          return block(parsedStructure.childCommands, 1, innerLiterals);
-        };
-        return function() {
-          return done();
-        };
-      }
-    }
-
-    let bindings = {
-      CLEARSCREEN: createNoArgs("clearScreen"),
-      PENUP: createNoArgs("penUp"),
-      PENDOWN: createNoArgs("penDown"),
-      SHOWTURTLE: createNoArgs("showTurtle"),
-      HIDETURTLE: createNoArgs("hideTurtle"),
-      FORWARD: createIntArg("forward", "distance"),
-      BACK: createIntArg("backward", "distance"),
-      LEFT: createIntArg("left", "angle"),
-      RIGHT: createIntArg("right", "angle"),
-      REPEAT: repeatBlock,
-      TO: toBlock,
-      ERROR: function(parsedStructure) {
-        return createError(parsedStructure.args[0] || "Unknown error");
-      }
-    };
-
-    function evalLiterals(parsedStructure, literals) {
-      let newStructure = Object.assign({}, parsedStructure);
-
-      if (literals !== undefined && literals !== null) {
-        newStructure.args = parsedStructure.args.map(function(arg) {
-          if (!literals.hasOwnProperty(arg)) {
-            return arg;
-          } else {
-            return literals[arg];
-          }
-        });
-      }
-
-      return newStructure;
-    }
-
-    function createExecuter(parsedStructure, literals) {
-      if (!parsedStructure) {
-        return createError("Invalid command structure");
-      }
-      if (!parsedStructure.commandName) {
-        return createError("Missing command name");
-      }
-      if (bindings.hasOwnProperty(parsedStructure.commandName)) {
-        return bindings[parsedStructure.commandName](
-          evalLiterals(parsedStructure, literals),
-          literals
-        );
-      } else {
-        return createError("Unknown command: " + parsedStructure.commandName);
-      }
     }
 
     return Object.freeze({
-      createExecuter: createExecuter
+      execute: execute,
+      getX: getX,
+      getY: getY,
+      getHeading: getHeading
     });
   }
 
+  // ============================================================
+  // Bootstrap — Wire interpreter to console UI
+  // ============================================================
+  var turtleGfx = createTurtleGraphics(
+      createCanvasPen(document.getElementById("turtle")),
+      document.getElementById("download")
+    );
 
-  function envExec(executer, report, turtleGraphics) {
+  var evaluator = tpnInterpreter.createEvaluator(turtleGfx);
+  var cancelFlag = false;
+  var execWait = 1;
+  var printBuffer = [];
+
+  function envExec(stepper, report) {
     setTimeout(function() {
       if (cancelFlag === true) {
         cancelFlag = false;
-        report("Cancelled.");
+        evaluator.requestStop();
+        finishWithPrint(report, "Cancelled.");
       } else {
-        let result = executer();
+        var result = stepper();
 
-        if (typeof result.kind == "undefined" || result.kind == "unknown") {
-          report("Unknown Command");
-        } else if (result.kind == "done") {
-          report("");
-        } else if (result.kind == "error") {
-          report(result.message);
+        if (typeof result.kind === "undefined" || result.kind === "unknown") {
+          finishWithPrint(report, "Unknown Command");
+        } else if (result.kind === "done") {
+          finishWithPrint(report, "");
+        } else if (result.kind === "error") {
+          finishWithPrint(report, result.message);
+        } else if (result.kind === "print") {
+          printBuffer.push(String(result.value));
+          envExec(stepper, report);
         } else {
-          turtleGraphics(result);
-          envExec(executer, report, turtleGraphics);
+          turtleGfx.execute(result);
+          envExec(stepper, report);
         }
       }
     }, execWait);
   }
 
-  let turtleGraphics = createTurtleGraphics(
-      createCanvasPen(document.getElementById("turtle")),
-      document.getElementById("download")
-    ),
-    cancelFlag = false,
-    execWait = 1,
-    env = createEnvironment(),
-    controller = $("#console").console({
-      promptLabel: "? ",
-      continuedPromptLabel: "    ",
-      continuedPrompt: false,
-      cancelHandle: function() {
-        cancelFlag = true;
-      },
-      commandHandle: function(line, report) {
-        let parsedLine = tgnParse(line);
-        if (
-          (controller.continuedPrompt === false ||
-            controller.continuedPrompt === undefined) &&
-          parsedLine.isBlockCommand
-        ) {
-          controller.continuedPrompt = true;
+  function finishWithPrint(report, finalMsg) {
+    if (printBuffer.length > 0) {
+      var msgs = printBuffer.map(function(msg) {
+        return { msg: msg, className: "jquery-console-message-value" };
+      });
+      if (finalMsg) {
+        msgs.push({ msg: finalMsg, className: "jquery-console-message-error" });
+      }
+      printBuffer = [];
+      report(msgs);
+    } else {
+      report(finalMsg);
+    }
+  }
+
+  // Determine if a line starts a block command (for continued prompt)
+  function isBlockCommand(line) {
+    var trimmed = line.trim().toUpperCase();
+    if (trimmed.match(/^TO\s/)) return true;
+    if (trimmed.match(/^REPEAT\s/) || trimmed === 'REPEAT') return true;
+    return false;
+  }
+
+  var controller = $("#console").console({
+    promptLabel: "? ",
+    continuedPromptLabel: "    ",
+    continuedPrompt: false,
+    cancelHandle: function() {
+      cancelFlag = true;
+      evaluator.requestStop();
+    },
+    commandHandle: function(line, report) {
+      // Handle continued prompt for block commands
+      if (
+        (controller.continuedPrompt === false ||
+          controller.continuedPrompt === undefined) &&
+        isBlockCommand(line)
+      ) {
+        controller.continuedPrompt = true;
+        return;
+      }
+
+      if (controller.continuedPrompt === true) {
+        const lines = line.split(/\n/);
+        if (lines[lines.length - 1].trim().length !== 0) {
           return;
         }
+        controller.continuedPrompt = false;
+      }
 
-        if (controller.continuedPrompt === true) {
-          const lines = line.split(/\n/);
-          if (lines[lines.length - 1].trim().length !== 0) {
-            return;
-          }
-
-          controller.continuedPrompt = false;
-        }
-        let executer = env.createExecuter(parsedLine);
-        envExec(executer, report, turtleGraphics);
-      },
-      autofocus: true,
-      animateScroll: true,
-      promptHistory: true,
-      welcomeMessage: "" 
-    });
+      printBuffer = [];
+      var stepper = evaluator.createStepper(line);
+      envExec(stepper, report);
+    },
+    autofocus: true,
+    animateScroll: true,
+    promptHistory: true,
+    welcomeMessage: ""
+  });
 })();
