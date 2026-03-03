@@ -294,7 +294,10 @@ var tpnInterpreter = (function() {
       expect(TT.LBRACKET);
       var els = [];
       while (!at(TT.RBRACKET) && !atEnd()) {
-        els.push(parseExpr());
+        // Use parseUnary so that [5 -1] parses as two elements (5 and -1)
+        // rather than one expression (5 - 1 = 4).
+        // Use parens for binary expressions inside lists: [(5 - 1)]
+        els.push(parseUnary());
       }
       expect(TT.RBRACKET);
       return ListNode(els);
@@ -446,6 +449,7 @@ var tpnInterpreter = (function() {
     }
 
     // Command / procedure call
+    ep.advance(); // consume the command name
     var stmt2 = parseCommandCall(ep, keyword);
     return { stmt: stmt2, nextIdx: idx + 1 };
   }
