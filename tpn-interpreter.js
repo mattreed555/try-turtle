@@ -724,8 +724,10 @@ var tpnInterpreter = (function() {
       }
       ep.expect(TT.RPAREN);
     } else {
-      // Space-separated args until end of tokens
+      // Space-separated args until end of tokens or a keyword boundary
       while (!ep.atEnd()) {
+        // Stop before keywords that belong to enclosing syntax
+        if (ep.atId('ELSE') || ep.atId('THEN') || ep.atId('UNTIL')) break;
         try {
           var savedPos = ep.pos();
           args.push(ep.parseExpr());
@@ -753,10 +755,17 @@ var tpnInterpreter = (function() {
         throw new Error('Unbound variable: ' + name);
       },
       set: function(name, value) {
-        // If variable exists in any ancestor, update there
-        if (!vars.hasOwnProperty(name) && parent && parent.has(name)) {
+        if (vars.hasOwnProperty(name)) {
+          // Exists in current scope (e.g. parameter) — update locally
+          vars[name] = value;
+        } else if (parent && parent.has(name)) {
+          // Exists in an ancestor — update there
+          parent.set(name, value);
+        } else if (parent) {
+          // New variable in a child scope — assign to global scope
           parent.set(name, value);
         } else {
+          // Root (global) scope — assign here
           vars[name] = value;
         }
       },

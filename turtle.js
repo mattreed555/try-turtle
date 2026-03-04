@@ -422,6 +422,7 @@
     var trimmed = line.trim().toUpperCase();
     if (trimmed.match(/^TO\s/)) return true;
     if (trimmed.match(/^REPEAT\s/) || trimmed === 'REPEAT') return true;
+    if (trimmed.match(/^IF\s/) || trimmed === 'IF') return true;
     return false;
   }
 

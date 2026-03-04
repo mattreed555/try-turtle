@@ -1515,6 +1515,35 @@
       assertEqual(p[0], '55');
     });
 
+    // ── PR Review Fixes ──────────────────────────────────────
+    section('PR Review Fixes');
+
+    test('PR.1', 'ELSE not consumed as procedure argument in inline IF', function() {
+      var p = runPrint('TO NOP X\n    RETURN X\n\nIF FALSE THEN NOP 1 ELSE PRINT "OK"');
+      assertEqual(p[0], 'OK');
+    });
+
+    test('PR.2', 'THEN not consumed as procedure argument', function() {
+      // IF TRUE THEN PRINT ... should not consume THEN as arg
+      var p = runPrint('IF TRUE THEN PRINT "YES"');
+      assertEqual(p[0], 'YES');
+    });
+
+    test('PR.3', 'Non-parameter assignments in procedures go to global scope', function() {
+      var p = runPrint('TO SETG\n    X <- 42\n\nSETG\nPRINT X');
+      assertEqual(p[0], '42');
+    });
+
+    test('PR.4', 'Parameter assignments stay in local scope', function() {
+      var p = runPrint('X <- 10\nTO SETL X\n    X <- 99\n\nSETL 5\nPRINT X');
+      assertEqual(p[0], '10');
+    });
+
+    test('PR.5', 'Global variable updated from inside procedure', function() {
+      var p = runPrint('COUNTER <- 0\nTO INC\n    COUNTER <- COUNTER + 1\n\nINC\nINC\nINC\nPRINT COUNTER');
+      assertEqual(p[0], '3');
+    });
+
     // Summary
     var summaryDiv = document.getElementById('summary');
     summaryDiv.innerHTML = '<span class="' + (failed === 0 ? 'pass' : 'fail') + '">' +
