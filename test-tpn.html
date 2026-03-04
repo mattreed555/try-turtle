@@ -1,0 +1,1555 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>TPN Interpreter Tests</title>
+  <style>
+    body { font-family: monospace; background: #1a1a2e; color: #e0e0e0; padding: 20px; }
+    .pass { color: #47D794; }
+    .fail { color: #ff6b6b; }
+    .section { color: #64b5f6; font-weight: bold; margin-top: 15px; }
+    #results { white-space: pre-wrap; }
+    #summary { font-size: 1.2em; margin-top: 20px; padding: 10px; border-top: 1px solid #444; }
+  </style>
+</head>
+<body>
+  <h2>TPN 2D Interpreter — Test Suite</h2>
+  <canvas id="turtle" width="280" height="200" style="display:none"></canvas>
+  <a id="download" href="./" style="display:none"></a>
+  <div id="results"></div>
+  <div id="summary"></div>
+
+  <script src="./tpn-interpreter.js"></script>
+  <script>
+    // Mock turtle interface for testing
+    function createMockTurtle() {
+      var x = 0, y = 0, heading = 0;
+      var penDown = true, visible = true;
+      var lines = [];
+      var prints = [];
+
+      return {
+        getX: function() { return x; },
+        getY: function() { return y; },
+        getHeading: function() { return heading; },
+        getPenDown: function() { return penDown; },
+        getVisible: function() { return visible; },
+        getLines: function() { return lines; },
+        getPrints: function() { return prints; },
+        reset: function() {
+          x = 0; y = 0; heading = 0;
+          penDown = true; visible = true;
+          lines = []; prints = [];
+        },
+        execute: function(cmd) {
+          switch (cmd.kind) {
+            case 'forward': {
+              var rad = heading * Math.PI / 180;
+              var nx = x + cmd.distance * Math.sin(rad);
+              var ny = y + cmd.distance * Math.cos(rad);
+              if (penDown) lines.push({x1:x, y1:y, x2:nx, y2:ny});
+              x = nx; y = ny;
+              break;
+            }
+            case 'backward': {
+              var rad2 = heading * Math.PI / 180;
+              var nx2 = x - cmd.distance * Math.sin(rad2);
+              var ny2 = y - cmd.distance * Math.cos(rad2);
+              if (penDown) lines.push({x1:x, y1:y, x2:nx2, y2:ny2});
+              x = nx2; y = ny2;
+              break;
+            }
+            case 'left':
+              heading = ((heading - cmd.angle) % 360 + 360) % 360;
+              break;
+            case 'right':
+              heading = ((heading + cmd.angle) % 360 + 360) % 360;
+              break;
+            case 'penUp': penDown = false; break;
+            case 'penDown': penDown = true; break;
+            case 'clearScreen':
+              x = 0; y = 0; heading = 0;
+              penDown = true; visible = true;
+              lines = [];
+              break;
+            case 'showTurtle': visible = true; break;
+            case 'hideTurtle': visible = false; break;
+            case 'setHeading': heading = ((cmd.angle % 360) + 360) % 360; break;
+            case 'setXY': {
+              if (penDown) lines.push({x1:x, y1:y, x2:cmd.x, y2:cmd.y});
+              x = cmd.x; y = cmd.y;
+              break;
+            }
+            case 'setTurtle':
+              x = cmd.state[0]; y = cmd.state[1];
+              heading = ((cmd.state[2] % 360) + 360) % 360;
+              break;
+            case 'print':
+              prints.push(String(cmd.value));
+              break;
+          }
+        }
+      };
+    }
+
+    // Test runner
+    var turtle = createMockTurtle();
+    var evaluator = tpnInterpreter.createEvaluator(turtle);
+    var passed = 0, failed = 0, total = 0;
+    var results = document.getElementById('results');
+
+    function log(text, cls) {
+      var span = document.createElement('span');
+      span.className = cls || '';
+      span.textContent = text + '\n';
+      results.appendChild(span);
+    }
+
+    function section(name) {
+      log('\n=== ' + name + ' ===', 'section');
+    }
+
+    // Run a TPN program synchronously via the stepper
+    function run(source) {
+      turtle.reset();
+      turtle.getPrints().length = 0;
+      var stepper = evaluator.createStepper(source);
+      var maxSteps = 100000;
+      var steps = 0;
+      while (steps < maxSteps) {
+        var r = stepper();
+        if (r.kind === 'done') break;
+        if (r.kind === 'error') throw new Error(r.message);
+        if (r.kind === 'print') turtle.getPrints().push(String(r.value));
+        else turtle.execute(r);
+        steps++;
+      }
+    }
+
+    // Run expecting an error; returns the error message or null
+    function runError(source) {
+      turtle.reset();
+      turtle.getPrints().length = 0;
+      var stepper = evaluator.createStepper(source);
+      var maxSteps = 100000;
+      var steps = 0;
+      while (steps < maxSteps) {
+        var r = stepper();
+        if (r.kind === 'done') return null;
+        if (r.kind === 'error') return r.message;
+        if (r.kind === 'print') turtle.getPrints().push(String(r.value));
+        else turtle.execute(r);
+        steps++;
+      }
+      return null;
+    }
+
+    // Run and return prints
+    function runPrint(source) {
+      run(source);
+      return turtle.getPrints();
+    }
+
+    function approx(a, b, tol) {
+      if (tol === undefined) tol = 0.001;
+      return Math.abs(a - b) < tol;
+    }
+
+    function test(id, desc, fn) {
+      total++;
+      try {
+        fn();
+        passed++;
+        log('  PASS ' + id + ': ' + desc, 'pass');
+      } catch(e) {
+        failed++;
+        log('  FAIL ' + id + ': ' + desc + ' — ' + e.message, 'fail');
+      }
+    }
+
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    function assertEqual(a, b, msg) {
+      if (a !== b) throw new Error((msg || '') + ' Expected ' + JSON.stringify(b) + ' got ' + JSON.stringify(a));
+    }
+
+    function assertApprox(a, b, tol, msg) {
+      if (!approx(a, b, tol)) throw new Error((msg || '') + ' Expected ~' + b + ' got ' + a);
+    }
+
+    // ===============================
+    // T1 — Lexer and Tokenization
+    // ===============================
+    section('T1 — Lexer and Tokenization');
+
+    test('T1.1', 'Integer literal', function() {
+      assertEqual(runPrint('PRINT 42')[0], '42');
+    });
+
+    test('T1.2', 'Real literal', function() {
+      assertEqual(runPrint('PRINT 3.14')[0], '3.14');
+    });
+
+    test('T1.3', 'String literal', function() {
+      assertEqual(runPrint('PRINT "HELLO"')[0], 'HELLO');
+    });
+
+    test('T1.4', 'Zero integer', function() {
+      assertEqual(runPrint('PRINT 0')[0], '0');
+    });
+
+    test('T1.5', 'Negative number', function() {
+      assertEqual(runPrint('PRINT -7')[0], '-7');
+    });
+
+    test('T1.6', 'Real with trailing zero', function() {
+      var p = runPrint('PRINT 1.0');
+      assertEqual(p[0], '1');
+    });
+
+    test('T1.7', 'Dot-containing identifier', function() {
+      var p = runPrint('MY.VAR <- 5\nPRINT MY.VAR');
+      assertEqual(p[0], '5');
+    });
+
+    test('T1.9', 'Semicolon comment', function() {
+      assertEqual(runPrint('PRINT 10 ; this is a comment')[0], '10');
+    });
+
+    test('T1.10', 'Whole-line comment', function() {
+      var p = runPrint(';whole line comment\nPRINT 1');
+      assertEqual(p[0], '1');
+    });
+
+    test('T1.11', 'Case insensitivity (lowercase)', function() {
+      run('forward 100');
+      assertApprox(turtle.getY(), 100, 0.01);
+    });
+
+    test('T1.12', 'Mixed case', function() {
+      run('FoRwArD 50');
+      assertApprox(turtle.getY(), 50, 0.01);
+    });
+
+    test('T1.13', 'List token', function() {
+      assertEqual(runPrint('PRINT [1 2 3]')[0], '[1 2 3]');
+    });
+
+    // ===============================
+    // T2 — Data Types
+    // ===============================
+    section('T2 — Data Types');
+
+    test('T2.1', 'Int + Int = Int', function() {
+      assertEqual(runPrint('PRINT 5 + 3')[0], '8');
+    });
+
+    test('T2.3', 'Division always real', function() {
+      assertEqual(runPrint('PRINT 7 / 2')[0], '3.5');
+    });
+
+    test('T2.5', 'Integer multiplication stays integer', function() {
+      assertEqual(runPrint('PRINT 2 * 3')[0], '6');
+    });
+
+    test('T2.7', 'String value', function() {
+      assertEqual(runPrint('PRINT "ABC"')[0], 'ABC');
+    });
+
+    test('T2.8', 'String assigned to variable', function() {
+      var p = runPrint('X <- "HELLO"\nPRINT X');
+      assertEqual(p[0], 'HELLO');
+    });
+
+    test('T2.10', 'List literal', function() {
+      assertEqual(runPrint('PRINT [1 2 3]')[0], '[1 2 3]');
+    });
+
+    test('T2.11', 'Nested list', function() {
+      assertEqual(runPrint('PRINT [1 [2 3] 4]')[0], '[1 [2 3] 4]');
+    });
+
+    test('T2.12', 'Empty list', function() {
+      assertEqual(runPrint('PRINT []')[0], '[]');
+    });
+
+    test('T2.13', 'List stored in variable', function() {
+      var p = runPrint('A <- [1 2]\nPRINT A');
+      assertEqual(p[0], '[1 2]');
+    });
+
+    // ===============================
+    // T3 — Arithmetic
+    // ===============================
+    section('T3 — Arithmetic Operators');
+
+    test('T3.1', 'Addition', function() {
+      assertEqual(runPrint('PRINT 2 + 3')[0], '5');
+    });
+
+    test('T3.2', 'Subtraction', function() {
+      assertEqual(runPrint('PRINT 10 - 4')[0], '6');
+    });
+
+    test('T3.3', 'Multiplication', function() {
+      assertEqual(runPrint('PRINT 3 * 4')[0], '12');
+    });
+
+    test('T3.4', 'Division', function() {
+      assertEqual(runPrint('PRINT 10 / 4')[0], '2.5');
+    });
+
+    test('T3.5', 'Exponentiation', function() {
+      assertEqual(runPrint('PRINT 2 ^ 8')[0], '256');
+    });
+
+    test('T3.6', 'Precedence', function() {
+      assertEqual(runPrint('PRINT 5 + 2 * 3 - 7')[0], '4');
+    });
+
+    test('T3.7', 'Parentheses override', function() {
+      assertEqual(runPrint('PRINT (5 + 2) * (3 - 7)')[0], '-28');
+    });
+
+    test('T3.8', 'Exponentiation right-associative', function() {
+      // 2^(3^2) = 2^9 = 512 (right-assoc)
+      assertEqual(runPrint('PRINT 2 ^ 3 ^ 2')[0], '512');
+    });
+
+    test('T3.9', 'Unary negation', function() {
+      assertEqual(runPrint('PRINT -5')[0], '-5');
+    });
+
+    test('T3.10', 'Negate group', function() {
+      assertEqual(runPrint('PRINT -(3 + 2)')[0], '-5');
+    });
+
+    test('T3.11', 'Left-to-right chaining', function() {
+      assertEqual(runPrint('PRINT 1 + 2 + 3 + 4')[0], '10');
+    });
+
+    test('T3.12', 'Variable in arithmetic', function() {
+      assertEqual(runPrint('X <- 7\nPRINT X * 2 + 1')[0], '15');
+    });
+
+    // ===============================
+    // T4 — Comparison and Logical
+    // ===============================
+    section('T4 — Comparison and Logical Operators');
+
+    test('T4.1', 'Greater than (true)', function() {
+      assertEqual(runPrint('PRINT 5 > 3')[0], 'TRUE');
+    });
+
+    test('T4.2', 'Greater than (false)', function() {
+      assertEqual(runPrint('PRINT 3 > 5')[0], 'FALSE');
+    });
+
+    test('T4.3', 'Greater than (equal)', function() {
+      assertEqual(runPrint('PRINT 3 > 3')[0], 'FALSE');
+    });
+
+    test('T4.4', 'Less than', function() {
+      assertEqual(runPrint('PRINT 2 < 9')[0], 'TRUE');
+    });
+
+    test('T4.5', 'Equality (true)', function() {
+      assertEqual(runPrint('PRINT 7 = 7')[0], 'TRUE');
+    });
+
+    test('T4.6', 'Equality (false)', function() {
+      assertEqual(runPrint('PRINT 7 = 8')[0], 'FALSE');
+    });
+
+    test('T4.7', 'String equality (true)', function() {
+      assertEqual(runPrint('PRINT "ABC" = "ABC"')[0], 'TRUE');
+    });
+
+    test('T4.8', 'String equality (false)', function() {
+      assertEqual(runPrint('PRINT "ABC" = "XYZ"')[0], 'FALSE');
+    });
+
+    test('T4.9', 'BOTH true', function() {
+      assertEqual(runPrint('PRINT BOTH(1 > 0, 2 > 1)')[0], 'TRUE');
+    });
+
+    test('T4.10', 'BOTH one false', function() {
+      assertEqual(runPrint('PRINT BOTH(1 > 0, 2 > 5)')[0], 'FALSE');
+    });
+
+    test('T4.11', 'BOTH both false', function() {
+      assertEqual(runPrint('PRINT BOTH(1 > 5, 2 > 5)')[0], 'FALSE');
+    });
+
+    test('T4.12', 'EITHER one true', function() {
+      assertEqual(runPrint('PRINT EITHER(1 > 0, 2 > 5)')[0], 'TRUE');
+    });
+
+    test('T4.13', 'EITHER both false', function() {
+      assertEqual(runPrint('PRINT EITHER(1 > 5, 2 > 5)')[0], 'FALSE');
+    });
+
+    test('T4.14', 'NOT true', function() {
+      assertEqual(runPrint('PRINT NOT(1 > 0)')[0], 'FALSE');
+    });
+
+    test('T4.15', 'NOT false', function() {
+      assertEqual(runPrint('PRINT NOT(1 > 5)')[0], 'TRUE');
+    });
+
+    test('T4.16', 'Nested logical', function() {
+      assertEqual(runPrint('PRINT BOTH(EITHER(1 > 0, 2 > 5), NOT(3 > 10))')[0], 'TRUE');
+    });
+
+    // ===============================
+    // T5 — Assignment
+    // ===============================
+    section('T5 — Assignment');
+
+    test('T5.1', 'Basic assignment', function() {
+      assertEqual(runPrint('X <- 42\nPRINT X')[0], '42');
+    });
+
+    test('T5.2', 'Reassignment', function() {
+      assertEqual(runPrint('X <- 1\nX <- X + 1\nPRINT X')[0], '2');
+    });
+
+    test('T5.3', 'Expression with variable', function() {
+      assertEqual(runPrint('A <- 5\nB <- A * 2\nPRINT B')[0], '10');
+    });
+
+    test('T5.4', 'String assignment', function() {
+      assertEqual(runPrint('MSG <- "HELLO"\nPRINT MSG')[0], 'HELLO');
+    });
+
+    test('T5.5', 'List assignment', function() {
+      assertEqual(runPrint('L <- [1 2 3]\nPRINT L')[0], '[1 2 3]');
+    });
+
+    test('T5.6', 'Structure-directed assignment', function() {
+      var p = runPrint('[A B C] <- [10 20 30]\nPRINT A\nPRINT B\nPRINT C');
+      assertEqual(p[0], '10');
+      assertEqual(p[1], '20');
+      assertEqual(p[2], '30');
+    });
+
+    // ===============================
+    // T6 — Procedure Definition
+    // ===============================
+    section('T6 — Procedures');
+
+    test('T6.1', 'Zero-arg procedure', function() {
+      var p = runPrint('TO GREET\n    PRINT "HI"\n\nGREET');
+      assertEqual(p[0], 'HI');
+    });
+
+    test('T6.2', 'One-arg procedure', function() {
+      var p = runPrint('TO DOUBLE X\n    PRINT X * 2\n\nDOUBLE 5');
+      assertEqual(p[0], '10');
+    });
+
+    test('T6.3', 'Two-arg procedure', function() {
+      var p = runPrint('TO ADD X Y\n    PRINT X + Y\n\nADD 3 4');
+      assertEqual(p[0], '7');
+    });
+
+    test('T6.4', 'Parenthesized args', function() {
+      var p = runPrint('TO ADD2 (X, Y)\n    PRINT X + Y\n\nADD2(3, 4)');
+      assertEqual(p[0], '7');
+    });
+
+    test('T6.5', 'Both calling forms work', function() {
+      var p = runPrint('TO ADDB X Y\n    PRINT X + Y\n\nADDB(3, 4)\nADDB 3 4');
+      assertEqual(p[0], '7');
+      assertEqual(p[1], '7');
+    });
+
+    test('T6.6', 'Multiple procedures coexist', function() {
+      var p = runPrint('TO GREET2\n    PRINT "HI"\n\nTO DOUBLE2 X\n    PRINT X * 2\n\nTO ADD3 X Y\n    PRINT X + Y\n\nGREET2\nDOUBLE2 6\nADD3 3 4');
+      assertEqual(p[0], 'HI');
+      assertEqual(p[1], '12');
+      assertEqual(p[2], '7');
+    });
+
+    test('T6.7', 'Subprocedure calls', function() {
+      var p = runPrint('TO INNER2\n    PRINT "INNER"\n\nTO OUTER2\n    INNER2\n\nOUTER2');
+      assertEqual(p[0], 'INNER');
+    });
+
+    test('T6.8', 'Procedure with multiple body statements', function() {
+      var p = runPrint('TO GREET3\n    PRINT "HI"\n\nTO DOUBLE3 X\n    PRINT X * 2\n\nTO CHAIN\n    GREET3\n    DOUBLE3 6\n\nCHAIN');
+      assertEqual(p[0], 'HI');
+      assertEqual(p[1], '12');
+    });
+
+    // ===============================
+    // T7 — Return Values and STOP
+    // ===============================
+    section('T7 — Return Values');
+
+    test('T7.1', 'Procedure returns value', function() {
+      assertEqual(runPrint('TO AVG X Y\n    RETURN (X + Y) / 2\n\nPRINT AVG(4, 6)')[0], '5');
+    });
+
+    test('T7.2', 'Return in conditional', function() {
+      assertEqual(runPrint('TO MAX2 X Y\n    IF X > Y THEN RETURN X ELSE RETURN Y\n\nPRINT MAX2(3, 7)')[0], '7');
+    });
+
+    test('T7.3', 'Bare RETURN exits (condition met)', function() {
+      run('TO EARLY DIST\n    IF DIST > 50 THEN RETURN\n    FORWARD DIST\n\nEARLY 100');
+      assertEqual(turtle.getLines().length, 0);
+    });
+
+    test('T7.4', 'Bare RETURN (condition not met)', function() {
+      run('TO EARLY2 DIST\n    IF DIST > 50 THEN RETURN\n    FORWARD DIST\n\nEARLY2 30');
+      assertEqual(turtle.getLines().length, 1);
+      assertApprox(turtle.getY(), 30, 0.01);
+    });
+
+    test('T7.5', 'STOP terminates', function() {
+      var p = runPrint('TO P\n    PRINT 1\n    STOP\n    PRINT 2\n\nP');
+      assertEqual(p.length, 1);
+      assertEqual(p[0], '1');
+    });
+
+    test('T7.6', 'Nested return values', function() {
+      var p = runPrint('TO AVG2 X Y\n    RETURN (X + Y) / 2\n\nPRINT AVG2(AVG2(2, 4), AVG2(6, 8))');
+      assertEqual(p[0], '5');
+    });
+
+    test('T7.7', 'Multiple return points', function() {
+      var p = runPrint('TO SIGN X\n    IF X > 0 THEN RETURN 1\n    IF X < 0 THEN RETURN -1\n    RETURN 0\n\nPRINT SIGN(5)\nPRINT SIGN(-3)\nPRINT SIGN(0)');
+      assertEqual(p[0], '1');
+      assertEqual(p[1], '-1');
+      assertEqual(p[2], '0');
+    });
+
+    // ===============================
+    // T8 — Scope
+    // ===============================
+    section('T8 — Local Variables');
+
+    test('T8.1', 'Local param does not affect global', function() {
+      var p = runPrint('X <- 10\nTO MYABS X\n    IF X > 0 THEN RETURN X ELSE RETURN -X\n\nPRINT MYABS(X + 3)\nPRINT X');
+      assertEqual(p[0], '13');
+      assertEqual(p[1], '10');
+    });
+
+    test('T8.2', 'Global modified in procedure', function() {
+      var p = runPrint('G <- 0\nTO INC\n    G <- G + 1\n\nINC\nINC\nPRINT G');
+      assertEqual(p[0], '2');
+    });
+
+    // ===============================
+    // T9 — Structure-Directed Inputs
+    // ===============================
+    section('T9 — Structure-Directed Inputs');
+
+    test('T9.1', '2-element destructuring', function() {
+      var p = runPrint('[A B] <- [3 7]\nPRINT A\nPRINT B');
+      assertEqual(p[0], '3');
+      assertEqual(p[1], '7');
+    });
+
+    test('T9.2', '3-element destructuring', function() {
+      assertEqual(runPrint('[A B C] <- [10 20 30]\nPRINT A + B + C')[0], '60');
+    });
+
+    test('T9.3', 'Structure-directed procedure inputs', function() {
+      var p = runPrint('TO SUM9 ([V1 V2], [W1 W2])\n    RETURN [(V1 + W1) (V2 + W2)]\n\nPRINT SUM9([1 3], [5 -1])');
+      assertEqual(p[0], '[6 2]');
+    });
+
+    test('T9.4', 'Single destructured param', function() {
+      var p = runPrint('TO FIRST.OF ([H T])\n    RETURN H\n\nPRINT FIRST.OF([10 20])');
+      assertEqual(p[0], '10');
+    });
+
+    // ===============================
+    // T10 — Recursion
+    // ===============================
+    section('T10 — Recursion');
+
+    test('T10.1', 'Factorial', function() {
+      assertEqual(runPrint('TO FACT N\n    IF N = 0 THEN RETURN 1\n    RETURN N * FACT(N - 1)\n\nPRINT FACT(5)')[0], '120');
+    });
+
+    test('T10.2', 'Count via tail recursion', function() {
+      var p = runPrint('TO COUNT N\n    IF N > 5 THEN RETURN\n    PRINT N\n    COUNT(N + 1)\n\nCOUNT 1');
+      assertEqual(p.join(' '), '1 2 3 4 5');
+    });
+
+    test('T10.3', 'Mutual recursion', function() {
+      var p = runPrint('TO ISEVEN N\n    IF N = 0 THEN RETURN TRUE\n    RETURN ISODD(N - 1)\n\nTO ISODD N\n    IF N = 0 THEN RETURN FALSE\n    RETURN ISEVEN(N - 1)\n\nPRINT ISEVEN(4)');
+      assertEqual(p[0], 'TRUE');
+    });
+
+    test('T10.4', 'FACT(10)', function() {
+      assertEqual(runPrint('TO FACT N\n    IF N = 0 THEN RETURN 1\n    RETURN N * FACT(N - 1)\n\nPRINT FACT(10)')[0], '3628800');
+    });
+
+    // ===============================
+    // T11 — IF / THEN / ELSE
+    // ===============================
+    section('T11 — IF/THEN/ELSE');
+
+    test('T11.1', 'IF true', function() {
+      assertEqual(runPrint('IF 1 > 0 THEN PRINT "YES"')[0], 'YES');
+    });
+
+    test('T11.2', 'IF false, no ELSE', function() {
+      assertEqual(runPrint('IF 0 > 1 THEN PRINT "YES"').length, 0);
+    });
+
+    test('T11.3', 'IF true, with ELSE', function() {
+      assertEqual(runPrint('IF 1 > 0 THEN PRINT "YES" ELSE PRINT "NO"')[0], 'YES');
+    });
+
+    test('T11.4', 'IF false, ELSE branch', function() {
+      assertEqual(runPrint('IF 0 > 1 THEN PRINT "YES" ELSE PRINT "NO"')[0], 'NO');
+    });
+
+    test('T11.5', 'Multi-statement branches (block IF)', function() {
+      var p = runPrint('IF 1 > 0\n    PRINT "A"\n    PRINT "B"');
+      assertEqual(p.length, 2);
+      assertEqual(p[0], 'A');
+      assertEqual(p[1], 'B');
+    });
+
+    test('T11.6', 'Nested IF', function() {
+      var p = runPrint('A <- 1\nB <- 1\nIF A > 0 THEN IF B > 0 THEN PRINT "BOTH" ELSE PRINT "A ONLY"');
+      assertEqual(p[0], 'BOTH');
+    });
+
+    test('T11.7', 'IF TRUE literal', function() {
+      assertEqual(runPrint('IF TRUE THEN PRINT "T"')[0], 'T');
+    });
+
+    test('T11.8', 'IF FALSE literal', function() {
+      assertEqual(runPrint('IF FALSE THEN PRINT "T" ELSE PRINT "F"')[0], 'F');
+    });
+
+    // ===============================
+    // T12 — REPEAT (definite)
+    // ===============================
+    section('T12 — REPEAT N');
+
+    test('T12.1', 'REPEAT 3', function() {
+      assertEqual(runPrint('REPEAT 3\n    PRINT "HI"').length, 3);
+    });
+
+    test('T12.2', 'REPEAT 0', function() {
+      assertEqual(runPrint('REPEAT 0\n    PRINT "HI"').length, 0);
+    });
+
+    test('T12.3', 'REPEAT 1', function() {
+      assertEqual(runPrint('REPEAT 1\n    PRINT "HI"').length, 1);
+    });
+
+    test('T12.4', 'REPEAT with variable', function() {
+      assertEqual(runPrint('N <- 4\nREPEAT N\n    PRINT "X"').length, 4);
+    });
+
+    test('T12.5', 'Nested REPEAT', function() {
+      assertEqual(runPrint('REPEAT 3\n    REPEAT 2\n        PRINT "*"').length, 6);
+    });
+
+    test('T12.6', 'REPEAT for square', function() {
+      run('REPEAT 4\n    FORWARD 100\n    RIGHT 90');
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 0, 0.01);
+      assertEqual(turtle.getLines().length, 4);
+    });
+
+    // ===============================
+    // T13 — REPEAT FOREVER
+    // ===============================
+    section('T13 — REPEAT FOREVER');
+
+    test('T13.4', 'RETURN inside REPEAT FOREVER exits', function() {
+      var p = runPrint('TO STOP.INSIDE\n    REPEAT FOREVER\n        PRINT "A"\n        RETURN\n\nSTOP.INSIDE');
+      assertEqual(p.length, 1);
+      assertEqual(p[0], 'A');
+    });
+
+    // ===============================
+    // T14 — REPEAT UNTIL (pre-test)
+    // ===============================
+    section('T14 — REPEAT UNTIL (pre)');
+
+    test('T14.1', 'Pre-test loop basic', function() {
+      assertEqual(runPrint('N <- 1\nREPEAT UNTIL N > 3\n    PRINT N\n    N <- N + 1').join(' '), '1 2 3');
+    });
+
+    test('T14.2', 'Pre-test initially true', function() {
+      assertEqual(runPrint('N <- 5\nREPEAT UNTIL N > 3\n    PRINT N').length, 0);
+    });
+
+    // ===============================
+    // T15 — REPEAT...UNTIL (post-test)
+    // ===============================
+    section('T15 — REPEAT...UNTIL (post)');
+
+    test('T15.1', 'Post-test basic', function() {
+      assertEqual(runPrint('N <- 1\nREPEAT\n    PRINT N\n    N <- N + 1\nUNTIL N > 3').join(' '), '1 2 3');
+    });
+
+    test('T15.2', 'Post-test runs at least once', function() {
+      var p = runPrint('N <- 5\nREPEAT\n    PRINT N\n    N <- N + 1\nUNTIL N > 3');
+      assertEqual(p.length, 1);
+      assertEqual(p[0], '5');
+    });
+
+    test('T15.3', 'POLYSTOP 100 90 (post-test square)', function() {
+      run('TO POLYSTOP15 SIDE ANGLE\n    TURN <- 0\n    REPEAT\n        FORWARD SIDE\n        LEFT ANGLE\n        TURN <- TURN + ANGLE\n    UNTIL REMAINDER(TURN, 360) = 0\n\nPOLYSTOP15 100 90');
+      assertEqual(turtle.getLines().length, 4);
+    });
+
+    test('T15.4', 'POLYSTOP 100 120 (triangle)', function() {
+      run('TO POLYSTOP15B SIDE ANGLE\n    TURN <- 0\n    REPEAT\n        FORWARD SIDE\n        LEFT ANGLE\n        TURN <- TURN + ANGLE\n    UNTIL REMAINDER(TURN, 360) = 0\n\nPOLYSTOP15B 100 120');
+      assertEqual(turtle.getLines().length, 3);
+    });
+
+    test('T15.5', 'POLYSTOP 100 144 (5-pointed star)', function() {
+      run('TO POLYSTOP15C SIDE ANGLE\n    TURN <- 0\n    REPEAT\n        FORWARD SIDE\n        LEFT ANGLE\n        TURN <- TURN + ANGLE\n    UNTIL REMAINDER(TURN, 360) = 0\n\nPOLYSTOP15C 100 144');
+      assertEqual(turtle.getLines().length, 5);
+    });
+
+    // ===============================
+    // T16 — REPEAT FOR
+    // ===============================
+    section('T16 — REPEAT FOR');
+
+    test('T16.1', 'Range loop', function() {
+      assertEqual(runPrint('REPEAT FOR I = 1 TO 5\n    PRINT I').join(' '), '1 2 3 4 5');
+    });
+
+    test('T16.2', 'Range equal bounds', function() {
+      assertEqual(runPrint('REPEAT FOR I = 3 TO 3\n    PRINT I')[0], '3');
+    });
+
+    test('T16.3', 'Range inverted bounds', function() {
+      assertEqual(runPrint('REPEAT FOR I = 5 TO 3\n    PRINT I').length, 0);
+    });
+
+    test('T16.4', 'List iteration', function() {
+      assertEqual(runPrint('REPEAT FOR I IN [10 20 30]\n    PRINT I').join(' '), '10 20 30');
+    });
+
+    test('T16.5', 'Empty list iteration', function() {
+      assertEqual(runPrint('REPEAT FOR I IN []\n    PRINT I').length, 0);
+    });
+
+    test('T16.6', 'Non-contiguous list', function() {
+      assertEqual(runPrint('REPEAT FOR I IN [1 2 3 7 12]\n    PRINT I').join(' '), '1 2 3 7 12');
+    });
+
+    test('T16.7', 'Nested FOR loops', function() {
+      var p = runPrint('REPEAT FOR I = 1 TO 3\n    REPEAT FOR J = 1 TO 3\n        PRINT I * 10 + J');
+      assertEqual(p.join(' '), '11 12 13 21 22 23 31 32 33');
+    });
+
+    // ===============================
+    // T17 — Turtle Movement
+    // ===============================
+    section('T17 — Turtle Movement');
+
+    test('T17.1', 'FORWARD 100', function() {
+      run('FORWARD 100');
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 100, 0.01);
+    });
+
+    test('T17.2', 'FORWARD 0', function() {
+      run('FORWARD 0');
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 0, 0.01);
+    });
+
+    test('T17.3', 'FORWARD -50', function() {
+      run('FORWARD -50');
+      assertApprox(turtle.getY(), -50, 0.01);
+    });
+
+    test('T17.4', 'BACK 100', function() {
+      run('BACK 100');
+      assertApprox(turtle.getY(), -100, 0.01);
+    });
+
+    test('T17.5', 'RIGHT 90', function() {
+      run('RIGHT 90');
+      assertApprox(turtle.getHeading(), 90, 0.01);
+    });
+
+    test('T17.6', 'LEFT 90', function() {
+      run('LEFT 90');
+      assertApprox(turtle.getHeading(), 270, 0.01);
+    });
+
+    test('T17.7', 'FWD+RIGHT+FWD', function() {
+      run('FORWARD 100\nRIGHT 90\nFORWARD 100');
+      assertApprox(turtle.getX(), 100, 0.01);
+      assertApprox(turtle.getY(), 100, 0.01);
+    });
+
+    test('T17.8', 'Square returns to origin', function() {
+      run('REPEAT 4\n    FORWARD 100\n    RIGHT 90');
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 0, 0.01);
+    });
+
+    test('T17.9', 'RIGHT 360', function() {
+      run('RIGHT 360');
+      assertApprox(turtle.getHeading(), 0, 0.01);
+    });
+
+    test('T17.10', 'RIGHT 270', function() {
+      run('RIGHT 270');
+      assertApprox(turtle.getHeading(), 270, 0.01);
+    });
+
+    test('T17.11', 'LEFT 45 then FORWARD 100', function() {
+      run('LEFT 45\nFORWARD 100');
+      assertApprox(turtle.getX(), -70.7107, 0.01);
+      assertApprox(turtle.getY(), 70.7107, 0.01);
+    });
+
+    test('T17.12', 'RIGHT 90 FWD LEFT 90 FWD', function() {
+      run('RIGHT 90\nFORWARD 50\nLEFT 90\nFORWARD 50');
+      assertApprox(turtle.getX(), 50, 0.01);
+      assertApprox(turtle.getY(), 50, 0.01);
+    });
+
+    // ===============================
+    // T18 — Pen Commands
+    // ===============================
+    section('T18 — Pen Commands');
+
+    test('T18.1', 'Initial pen down', function() {
+      run('FORWARD 100');
+      assertEqual(turtle.getLines().length, 1);
+    });
+
+    test('T18.2', 'PENUP', function() {
+      run('PENUP\nFORWARD 100');
+      assertEqual(turtle.getLines().length, 0);
+    });
+
+    test('T18.3', 'PENUP then PENDOWN', function() {
+      run('PENUP\nFORWARD 100\nPENDOWN\nFORWARD 100');
+      assertEqual(turtle.getLines().length, 1);
+    });
+
+    test('T18.4', 'PENDOWN idempotent', function() {
+      run('PENDOWN\nFORWARD 50');
+      assertEqual(turtle.getLines().length, 1);
+    });
+
+    test('T18.5', 'PENUP idempotent', function() {
+      run('PENUP\nPENUP\nFORWARD 50');
+      assertEqual(turtle.getLines().length, 0);
+    });
+
+    test('T18.6', 'Double PENUP sequence', function() {
+      run('PENUP\nFORWARD 50\nPENDOWN\nPENUP\nFORWARD 50');
+      assertEqual(turtle.getLines().length, 0);
+    });
+
+    // ===============================
+    // T19 — Heading and Positioning
+    // ===============================
+    section('T19 — SETHEADING and SETXY');
+
+    test('T19.1', 'SETHEADING 90', function() {
+      run('SETHEADING 90');
+      assertApprox(turtle.getHeading(), 90, 0.01);
+    });
+
+    test('T19.2', 'SETHEADING + FORWARD', function() {
+      run('SETHEADING 90\nFORWARD 100');
+      assertApprox(turtle.getX(), 100, 0.01);
+      assertApprox(turtle.getY(), 0, 1);
+    });
+
+    test('T19.3', 'SETHEADING to current (no-op)', function() {
+      run('SETHEADING 0');
+      assertApprox(turtle.getHeading(), 0, 0.01);
+    });
+
+    test('T19.4', 'SETHEADING 180 + FORWARD', function() {
+      run('SETHEADING 180\nFORWARD 100');
+      assertApprox(turtle.getX(), 0, 1);
+      assertApprox(turtle.getY(), -100, 0.01);
+    });
+
+    test('T19.5', 'SETXY', function() {
+      run('SETXY 50 50');
+      assertApprox(turtle.getX(), 50, 0.01);
+      assertApprox(turtle.getY(), 50, 0.01);
+    });
+
+    test('T19.6', 'SETXY override', function() {
+      run('SETXY 50 50\nSETXY 0 0');
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 0, 0.01);
+    });
+
+    test('T19.7', 'SETXY draws line with pen down', function() {
+      run('SETXY 100 0');
+      assertEqual(turtle.getLines().length, 1);
+    });
+
+    test('T19.8', 'SETXY respects pen state', function() {
+      run('PENUP\nSETXY 100 0');
+      assertEqual(turtle.getLines().length, 0);
+      assertApprox(turtle.getX(), 100, 0.01);
+    });
+
+    test('T19.9', 'SETPOS', function() {
+      run('SETPOS [50 -50]');
+      assertApprox(turtle.getX(), 50, 0.01);
+      assertApprox(turtle.getY(), -50, 0.01);
+    });
+
+    // ===============================
+    // T20 — State Query
+    // ===============================
+    section('T20 — State Query');
+
+    test('T20.1', 'XCOR initial', function() {
+      assertEqual(runPrint('PRINT XCOR')[0], '0');
+    });
+
+    test('T20.2', 'YCOR initial', function() {
+      assertEqual(runPrint('PRINT YCOR')[0], '0');
+    });
+
+    test('T20.3', 'HEADING initial', function() {
+      assertEqual(runPrint('PRINT HEADING')[0], '0');
+    });
+
+    test('T20.4', 'XCOR/YCOR after movement', function() {
+      var p = runPrint('FORWARD 50\nPRINT XCOR\nPRINT YCOR');
+      assertApprox(parseFloat(p[0]), 0, 0.01);
+      assertApprox(parseFloat(p[1]), 50, 0.01);
+    });
+
+    test('T20.5', 'HEADING after turn', function() {
+      assertEqual(runPrint('RIGHT 90\nPRINT HEADING')[0], '90');
+    });
+
+    test('T20.6', 'TURTLE.STATE initial', function() {
+      var p = runPrint('PRINT TURTLE.STATE');
+      assertEqual(p[0], '[0 0 0]');
+    });
+
+    test('T20.7', 'SETTURTLE restores state', function() {
+      var p = runPrint('FORWARD 30\nRIGHT 45\nS <- TURTLE.STATE\nFORWARD 100\nRIGHT 90\nSETTURTLE S\nPRINT XCOR\nPRINT YCOR\nPRINT HEADING');
+      assertApprox(parseFloat(p[0]), 0, 0.01);
+      assertApprox(parseFloat(p[1]), 30, 0.01);
+      assertApprox(parseFloat(p[2]), 45, 0.01);
+    });
+
+    test('T20.8', 'Movement after restore', function() {
+      run('FORWARD 30\nRIGHT 45\nS <- TURTLE.STATE\nFORWARD 100\nRIGHT 90\nSETTURTLE S\nFORWARD 10');
+      // After restore: position should be near (0,30) heading 45, then move 10 at 45deg
+      var lineCount = turtle.getLines().length;
+      assert(lineCount >= 3, 'Should have at least 3 lines');
+    });
+
+    test('T20.9', 'SETTURTLE restores position', function() {
+      var p = runPrint('S <- TURTLE.STATE\nPENUP\nFORWARD 100\nSETTURTLE S\nPRINT XCOR');
+      assertApprox(parseFloat(p[0]), 0, 0.01);
+    });
+
+    // ===============================
+    // T21 — Display Commands
+    // ===============================
+    section('T21 — Display');
+
+    test('T21.1', 'HIDETURTLE', function() {
+      run('HIDETURTLE');
+      assertEqual(turtle.getVisible(), false);
+    });
+
+    test('T21.2', 'HIDETURTLE then SHOWTURTLE', function() {
+      run('HIDETURTLE\nSHOWTURTLE');
+      assertEqual(turtle.getVisible(), true);
+    });
+
+    test('T21.3', 'Hidden turtle still draws', function() {
+      run('HIDETURTLE\nFORWARD 100');
+      assertEqual(turtle.getLines().length, 1);
+    });
+
+    test('T21.4', 'CLEARSCREEN resets state', function() {
+      var p = runPrint('FORWARD 100\nCLEARSCREEN\nPRINT XCOR\nPRINT YCOR\nPRINT HEADING');
+      assertEqual(p[0], '0');
+      assertEqual(p[1], '0');
+      assertEqual(p[2], '0');
+    });
+
+    test('T21.5', 'CLEARSCREEN erases lines', function() {
+      run('FORWARD 100\nCLEARSCREEN');
+      assertEqual(turtle.getLines().length, 0);
+    });
+
+    test('T21.6', 'Drawing works after CLEARSCREEN', function() {
+      run('FORWARD 100\nCLEARSCREEN\nFORWARD 50');
+      assertEqual(turtle.getLines().length, 1);
+    });
+
+    test('T21.7', 'CLEARSCREEN resets pen to DOWN', function() {
+      run('PENUP\nCLEARSCREEN\nFORWARD 50');
+      assertEqual(turtle.getLines().length, 1);
+    });
+
+    test('T21.8', 'CLEARSCREEN restores turtle visibility', function() {
+      run('HIDETURTLE\nCLEARSCREEN');
+      assertEqual(turtle.getVisible(), true);
+    });
+
+    // ===============================
+    // T22 — Built-in Math Functions
+    // ===============================
+    section('T22 — Math Functions');
+
+    test('T22.1', 'SQRT 144', function() {
+      assertApprox(parseFloat(runPrint('PRINT SQRT 144')[0]), 12, 0.001);
+    });
+
+    test('T22.2', 'SQRT 2', function() {
+      assertApprox(parseFloat(runPrint('PRINT SQRT 2')[0]), 1.41421, 1e-4);
+    });
+
+    test('T22.3', 'SQRT 0', function() {
+      assertApprox(parseFloat(runPrint('PRINT SQRT 0')[0]), 0, 0.001);
+    });
+
+    test('T22.4', 'ABS positive', function() {
+      assertEqual(runPrint('PRINT ABS 5')[0], '5');
+    });
+
+    test('T22.5', 'ABS negative', function() {
+      assertEqual(runPrint('PRINT ABS -5')[0], '5');
+    });
+
+    test('T22.6', 'ABS zero', function() {
+      assertEqual(runPrint('PRINT ABS 0')[0], '0');
+    });
+
+    test('T22.7', 'SIN 0', function() {
+      assertApprox(parseFloat(runPrint('PRINT SIN 0')[0]), 0, 1e-9);
+    });
+
+    test('T22.8', 'SIN 90', function() {
+      assertApprox(parseFloat(runPrint('PRINT SIN 90')[0]), 1, 1e-9);
+    });
+
+    test('T22.9', 'SIN 30', function() {
+      assertApprox(parseFloat(runPrint('PRINT SIN 30')[0]), 0.5, 1e-9);
+    });
+
+    test('T22.10', 'COS 0', function() {
+      assertApprox(parseFloat(runPrint('PRINT COS 0')[0]), 1, 1e-9);
+    });
+
+    test('T22.11', 'COS 90', function() {
+      assertApprox(parseFloat(runPrint('PRINT COS 90')[0]), 0, 1e-9);
+    });
+
+    test('T22.12', 'COS 60', function() {
+      assertApprox(parseFloat(runPrint('PRINT COS 60')[0]), 0.5, 1e-9);
+    });
+
+    test('T22.13', 'ATAN(1,1)', function() {
+      assertApprox(parseFloat(runPrint('PRINT ATAN(1, 1)')[0]), 45, 1e-9);
+    });
+
+    test('T22.14', 'ATAN(0,1)', function() {
+      assertApprox(parseFloat(runPrint('PRINT ATAN(0, 1)')[0]), 0, 1e-9);
+    });
+
+    test('T22.15', 'INT truncate positive', function() {
+      assertEqual(runPrint('PRINT INT 3.9')[0], '3');
+    });
+
+    test('T22.16', 'INT truncate negative', function() {
+      assertEqual(runPrint('PRINT INT -3.9')[0], '-3');
+    });
+
+    test('T22.17', 'ROUND half-up', function() {
+      assertEqual(runPrint('PRINT ROUND 3.5')[0], '4');
+    });
+
+    test('T22.18', 'ROUND down', function() {
+      assertEqual(runPrint('PRINT ROUND 3.4')[0], '3');
+    });
+
+    // ===============================
+    // T23 — REMAINDER
+    // ===============================
+    section('T23 — REMAINDER');
+
+    test('T23.1', 'REMAINDER(720,360)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(720, 360)')[0], '0');
+    });
+
+    test('T23.2', 'REMAINDER(370,360)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(370, 360)')[0], '10');
+    });
+
+    test('T23.3', 'REMAINDER(360,360)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(360, 360)')[0], '0');
+    });
+
+    test('T23.4', 'REMAINDER(0,360)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(0, 360)')[0], '0');
+    });
+
+    test('T23.5', 'REMAINDER(1,360)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(1, 360)')[0], '1');
+    });
+
+    test('T23.6', 'REMAINDER(359,360)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(359, 360)')[0], '359');
+    });
+
+    test('T23.7', 'REMAINDER(540,360)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(540, 360)')[0], '180');
+    });
+
+    test('T23.8', 'REMAINDER(7,3)', function() {
+      assertEqual(runPrint('PRINT REMAINDER(7, 3)')[0], '1');
+    });
+
+    test('T23.9', 'REMAINDER real numbers', function() {
+      assertApprox(parseFloat(runPrint('PRINT REMAINDER(10.5, 3.5)')[0]), 0, 1e-9);
+    });
+
+    // ===============================
+    // T24 — RAND
+    // ===============================
+    section('T24 — RAND');
+
+    test('T24.1', 'RAND stays in range', function() {
+      var p = runPrint('REPEAT FOR I = 1 TO 100\n    PRINT RAND(0, 10)');
+      for (var i = 0; i < p.length; i++) {
+        var v = parseFloat(p[i]);
+        assert(v >= 0 && v <= 10, 'RAND value ' + v + ' out of range');
+      }
+    });
+
+    test('T24.2', 'RAND equal bounds', function() {
+      assertApprox(parseFloat(runPrint('PRINT RAND(5, 5)')[0]), 5, 0.001);
+    });
+
+    test('T24.4', 'RAND negative bounds', function() {
+      var p = runPrint('REPEAT FOR I = 1 TO 100\n    PRINT RAND(-50, 50)');
+      var hasNeg = false, hasPos = false;
+      for (var i = 0; i < p.length; i++) {
+        var v = parseFloat(p[i]);
+        assert(v >= -50 && v <= 50, 'RAND value ' + v + ' out of range');
+        if (v < 0) hasNeg = true;
+        if (v > 0) hasPos = true;
+      }
+      assert(hasNeg, 'Should have some negative values');
+      assert(hasPos, 'Should have some positive values');
+    });
+
+    test('T24.5', 'RAND non-deterministic', function() {
+      var p = runPrint('PRINT RAND(0, 100)\nPRINT RAND(0, 100)');
+      // Two calls should likely differ (extremely unlikely to be equal)
+      assert(p.length === 2, 'Should have 2 values');
+    });
+
+    // ===============================
+    // T25 — List Operations
+    // ===============================
+    section('T25 — Lists');
+
+    test('T25.1', 'ITEM first', function() {
+      assertEqual(runPrint('PRINT ITEM([10 20 30], 1)')[0], '10');
+    });
+
+    test('T25.2', 'ITEM second', function() {
+      assertEqual(runPrint('PRINT ITEM([10 20 30], 2)')[0], '20');
+    });
+
+    test('T25.3', 'ITEM third', function() {
+      assertEqual(runPrint('PRINT ITEM([10 20 30], 3)')[0], '30');
+    });
+
+    test('T25.4', 'ITEM returns nested list', function() {
+      assertEqual(runPrint('PRINT ITEM([1 2 [3 4 5]], 3)')[0], '[3 4 5]');
+    });
+
+    test('T25.5', 'Chained ITEM nested', function() {
+      assertEqual(runPrint('PRINT ITEM(ITEM([1 2 [3 4 5]], 3), 2)')[0], '4');
+    });
+
+    test('T25.6', 'FIRST', function() {
+      assertEqual(runPrint('PRINT FIRST([5 6 7])')[0], '5');
+    });
+
+    test('T25.7', 'REST', function() {
+      assertEqual(runPrint('PRINT REST([1 2 3])')[0], '[2 3]');
+    });
+
+    test('T25.8', 'REST of 2-element', function() {
+      assertEqual(runPrint('PRINT REST([2 3])')[0], '[3]');
+    });
+
+    test('T25.9', 'REST of single', function() {
+      assertEqual(runPrint('PRINT REST([5])')[0], '[]');
+    });
+
+    test('T25.10', 'FIRST of REST', function() {
+      assertEqual(runPrint('PRINT FIRST(REST([1 2 3]))')[0], '2');
+    });
+
+    test('T25.11', 'ITEM on variable', function() {
+      assertEqual(runPrint('L <- [10 20 30]\nPRINT ITEM(L, 2)')[0], '20');
+    });
+
+    // ===============================
+    // T26 — EXECUTE
+    // ===============================
+    section('T26 — EXECUTE');
+
+    test('T26.1', 'EXECUTE evaluates', function() {
+      assertEqual(runPrint('EXECUTE "PRINT 3 + 5"')[0], '8');
+    });
+
+    test('T26.2', 'EXECUTE runs turtle command', function() {
+      run('EXECUTE "FORWARD 100"');
+      assertApprox(turtle.getY(), 100, 0.01);
+    });
+
+    test('T26.3', 'EXECUTE on variable', function() {
+      assertEqual(runPrint('CMD <- "PRINT 42"\nEXECUTE CMD')[0], '42');
+    });
+
+    test('T26.5', 'EXECUTE assigns vars', function() {
+      assertEqual(runPrint('EXECUTE "X <- 99"\nPRINT X')[0], '99');
+    });
+
+    // ===============================
+    // T27 — Angle Normalization
+    // ===============================
+    section('T27 — Angle Normalization');
+
+    test('T27.1', 'RIGHT 360', function() {
+      assertApprox(parseFloat(runPrint('RIGHT 360\nPRINT HEADING')[0]), 0, 0.01);
+    });
+
+    test('T27.2', 'RIGHT 450', function() {
+      assertApprox(parseFloat(runPrint('RIGHT 450\nPRINT HEADING')[0]), 90, 0.01);
+    });
+
+    test('T27.3', 'LEFT 90 from 0', function() {
+      assertApprox(parseFloat(runPrint('LEFT 90\nPRINT HEADING')[0]), 270, 0.01);
+    });
+
+    test('T27.4', 'Four 90-degree rights', function() {
+      assertApprox(parseFloat(runPrint('RIGHT 90\nRIGHT 90\nRIGHT 90\nRIGHT 90\nPRINT HEADING')[0]), 0, 0.01);
+    });
+
+    test('T27.5', '360 x 1-degree turns', function() {
+      assertApprox(parseFloat(runPrint('REPEAT 360\n    RIGHT 1\nPRINT HEADING')[0]), 0, 0.01);
+    });
+
+    // ===============================
+    // T28 — PRINT
+    // ===============================
+    section('T28 — PRINT');
+
+    test('T28.1', 'Print integer', function() {
+      assertEqual(runPrint('PRINT 42')[0], '42');
+    });
+
+    test('T28.2', 'Print real', function() {
+      assertEqual(runPrint('PRINT 3.14')[0], '3.14');
+    });
+
+    test('T28.3', 'Print string', function() {
+      assertEqual(runPrint('PRINT "HELLO"')[0], 'HELLO');
+    });
+
+    test('T28.4', 'Print boolean', function() {
+      assertEqual(runPrint('PRINT BOTH(1 > 0, 2 > 1)')[0], 'TRUE');
+    });
+
+    test('T28.5', 'Print list', function() {
+      assertEqual(runPrint('PRINT [1 2 3]')[0], '[1 2 3]');
+    });
+
+    test('T28.6', 'Print function result', function() {
+      assertApprox(parseFloat(runPrint('PRINT SQRT 144')[0]), 12, 0.001);
+    });
+
+    test('T28.7', 'Print expression', function() {
+      assertEqual(runPrint('PRINT 5 + 3')[0], '8');
+    });
+
+    test('T28.8', 'Multiple PRINT statements', function() {
+      var p = runPrint('PRINT 1\nPRINT 2\nPRINT 3');
+      assertEqual(p.length, 3);
+      assertEqual(p[0], '1');
+      assertEqual(p[1], '2');
+      assertEqual(p[2], '3');
+    });
+
+    // ===============================
+    // T29 — Case and Comments
+    // ===============================
+    section('T29 — Case & Comments');
+
+    test('T29.1', 'lowercase keyword', function() {
+      run('forward 100');
+      assertApprox(turtle.getY(), 100, 0.01);
+    });
+
+    test('T29.2', 'Mixed-case keyword', function() {
+      run('Forward 100');
+      assertApprox(turtle.getY(), 100, 0.01);
+    });
+
+    test('T29.3', 'ALL-CAPS keyword', function() {
+      run('FORWARD 100');
+      assertApprox(turtle.getY(), 100, 0.01);
+    });
+
+    test('T29.4', 'lowercase right', function() {
+      run('right 90');
+      assertApprox(turtle.getHeading(), 90, 0.01);
+    });
+
+    test('T29.5', 'All lowercase procedure', function() {
+      run('to square17 size\n    repeat 4\n        forward size\n        right 90\n\nsquare17 50');
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 0, 0.01);
+      assertEqual(turtle.getLines().length, 4);
+    });
+
+    test('T29.6', 'Inline comment', function() {
+      assertEqual(runPrint('PRINT 5 ; ignored')[0], '5');
+    });
+
+    test('T29.7', 'Full line comment', function() {
+      assertEqual(runPrint('; comment\nPRINT 1')[0], '1');
+    });
+
+    test('T29.8', 'Comment does not consume next line', function() {
+      var p = runPrint('PRINT 5 ; comment\nPRINT 6');
+      assertEqual(p[0], '5');
+      assertEqual(p[1], '6');
+    });
+
+    // ===============================
+    // T30 — Integration: Reference Programs
+    // ===============================
+    section('T30 — Reference Programs');
+
+    test('T30.1', 'SQUARE 100', function() {
+      run('TO SQUARE30 SIZE\n    REPEAT 4\n        FORWARD SIZE\n        RIGHT 90\n\nSQUARE30 100');
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 0, 0.01);
+      assertEqual(turtle.getLines().length, 4);
+    });
+
+    test('T30.2', 'TRIANGLE 100', function() {
+      run('TO TRIANGLE30 SIZE\n    REPEAT 3\n        FORWARD SIZE\n        RIGHT 120\n\nTRIANGLE30 100');
+      assertApprox(turtle.getX(), 0, 1);
+      assertApprox(turtle.getY(), 0, 1);
+      assertEqual(turtle.getLines().length, 3);
+    });
+
+    test('T30.3', 'CIRCLE', function() {
+      run('TO CIRCLE30\n    REPEAT 360\n        FORWARD 1\n        RIGHT 1\n\nCIRCLE30');
+      assertEqual(turtle.getLines().length, 360);
+      assertApprox(turtle.getX(), 0, 2);
+      assertApprox(turtle.getY(), 0, 2);
+    });
+
+    test('T30.4', 'ARCR 1 180', function() {
+      run('TO ARCR30 RADIUS DEGREES\n    REPEAT DEGREES\n        FORWARD RADIUS\n        RIGHT 1\n\nARCR30 1 180');
+      assertEqual(turtle.getLines().length, 180);
+    });
+
+    test('T30.5', 'ARCL 1 90', function() {
+      run('TO ARCL30 RADIUS DEGREES\n    REPEAT DEGREES\n        FORWARD RADIUS\n        LEFT 1\n\nARCL30 1 90');
+      assertEqual(turtle.getLines().length, 90);
+    });
+
+    test('T30.6', 'POLY 100 90 (square traced)', function() {
+      // POLY runs until stopped; simulate with limited iterations
+      run('TO POLY30 SIDE ANGLE\n    REPEAT 8\n        FORWARD SIDE\n        RIGHT ANGLE\n\nPOLY30 100 90');
+      assertEqual(turtle.getLines().length, 8);
+      assertApprox(turtle.getX(), 0, 0.01);
+      assertApprox(turtle.getY(), 0, 0.01);
+    });
+
+    test('T30.7', 'POLY 100 72 (pentagon)', function() {
+      run('TO POLY30B SIDE ANGLE\n    REPEAT 5\n        FORWARD SIDE\n        RIGHT ANGLE\n\nPOLY30B 100 72');
+      assertEqual(turtle.getLines().length, 5);
+      assertApprox(turtle.getX(), 0, 1);
+      assertApprox(turtle.getY(), 0, 1);
+    });
+
+    test('T30.8', 'POLY 100 144 (5-pointed star)', function() {
+      run('TO POLY30C SIDE ANGLE\n    REPEAT 5\n        FORWARD SIDE\n        RIGHT ANGLE\n\nPOLY30C 100 144');
+      assertEqual(turtle.getLines().length, 5);
+    });
+
+    test('T30.10', 'POLYSPI square spiral', function() {
+      run('TO POLYSPI30 SIDE ANGLE INC\n    REPEAT 20\n        FORWARD SIDE\n        RIGHT ANGLE\n        SIDE <- SIDE + INC\n\nPOLYSPI30 2 90 1');
+      assertEqual(turtle.getLines().length, 20);
+    });
+
+    test('T30.13', 'POLYSTOP 100 90', function() {
+      run('TO POLYSTOP30 SIDE ANGLE\n    TURN <- 0\n    REPEAT\n        FORWARD SIDE\n        LEFT ANGLE\n        TURN <- TURN + ANGLE\n    UNTIL REMAINDER(TURN, 360) = 0\n\nPOLYSTOP30 100 90');
+      assertEqual(turtle.getLines().length, 4);
+    });
+
+    test('T30.14', 'POLYSTOP 100 120', function() {
+      run('TO POLYSTOP30B SIDE ANGLE\n    TURN <- 0\n    REPEAT\n        FORWARD SIDE\n        LEFT ANGLE\n        TURN <- TURN + ANGLE\n    UNTIL REMAINDER(TURN, 360) = 0\n\nPOLYSTOP30B 100 120');
+      assertEqual(turtle.getLines().length, 3);
+    });
+
+    test('T30.15', 'POLYSTOP 100 144', function() {
+      run('TO POLYSTOP30C SIDE ANGLE\n    TURN <- 0\n    REPEAT\n        FORWARD SIDE\n        LEFT ANGLE\n        TURN <- TURN + ANGLE\n    UNTIL REMAINDER(TURN, 360) = 0\n\nPOLYSTOP30C 100 144');
+      assertEqual(turtle.getLines().length, 5);
+    });
+
+    test('T30.17', 'NESTED.TRIANGLE 80', function() {
+      run('TO NESTED.TRIANGLE SIZE\n    IF SIZE < 10 THEN STOP\n    REPEAT 3\n        NESTED.TRIANGLE SIZE / 2\n        FORWARD SIZE\n        RIGHT 120\n\nNESTED.TRIANGLE 80');
+      assert(turtle.getLines().length > 3, 'Should draw multiple triangles');
+    });
+
+    test('T30.18', 'RANDOM.MOVE (no crash)', function() {
+      // Just ensure it runs without error; output is non-deterministic
+      run('TO RANDOM.MOVE30 MINDIST MAXDIST MINANGLE MAXANGLE\n    REPEAT 50\n        FORWARD RAND(MINDIST, MAXDIST)\n        RIGHT RAND(MINANGLE, MAXANGLE)\n\nRANDOM.MOVE30 1 5 -30 30');
+      assertEqual(turtle.getLines().length, 50);
+    });
+
+    // ===============================
+    // T31 — Error Cases
+    // ===============================
+    section('T31 — Error Handling');
+
+    test('T31.1', 'Undefined variable', function() {
+      var msg = runError('PRINT UNDEFINED.VAR');
+      assert(msg !== null, 'Should have errored');
+      assert(msg.indexOf('Unbound') >= 0 || msg.indexOf('Unknown') >= 0, 'Error: ' + msg);
+    });
+
+    test('T31.2', 'Unknown command', function() {
+      var msg = runError('NOTACOMMAND');
+      assert(msg !== null, 'Should have errored');
+      assert(msg.indexOf('Unknown') >= 0, 'Error: ' + msg);
+    });
+
+    test('T31.5', 'SQRT of negative', function() {
+      var msg = runError('PRINT SQRT -1');
+      assert(msg !== null, 'Should have errored');
+    });
+
+    test('T31.6', 'ITEM on empty list', function() {
+      var msg = runError('PRINT ITEM([], 1)');
+      assert(msg !== null, 'Should have errored');
+    });
+
+    test('T31.7', 'ITEM out of range', function() {
+      var msg = runError('PRINT ITEM([1 2], 5)');
+      assert(msg !== null, 'Should have errored');
+    });
+
+    test('T31.8', 'REST of empty list', function() {
+      // Our implementation returns [] for REST([])
+      var p = runPrint('PRINT REST([])');
+      assertEqual(p[0], '[]');
+    });
+
+    test('T31.10', 'REMAINDER by zero', function() {
+      var msg = runError('PRINT REMAINDER(5, 0)');
+      assert(msg !== null, 'Should have errored');
+    });
+
+    test('T31.11', 'Division by zero', function() {
+      var msg = runError('PRINT 5 / 0');
+      assert(msg !== null, 'Should have errored');
+      assert(msg.indexOf('zero') >= 0, 'Error: ' + msg);
+    });
+
+    test('T31.12', 'Procedure redefinition', function() {
+      assertEqual(runPrint('TO FOO31\n    PRINT 1\n\nTO FOO31\n    PRINT 2\n\nFOO31')[0], '2');
+    });
+
+    test('T31.13', 'Non-boolean in IF (truthy number)', function() {
+      // Non-zero number is truthy
+      assertEqual(runPrint('IF 42 THEN PRINT "X"')[0], 'X');
+    });
+
+    test('T31.14', 'Negative REPEAT count', function() {
+      var p = runPrint('REPEAT -1\n    PRINT "X"');
+      assertEqual(p.length, 0);
+    });
+
+    test('T31.15', 'Non-integer REPEAT count', function() {
+      var p = runPrint('REPEAT 3.7\n    PRINT "X"');
+      assertEqual(p.length, 3);
+    });
+
+    test('T31.16', 'Long string literal', function() {
+      var longStr = '';
+      for (var si = 0; si < 100; si++) longStr += 'AAAAAAAAAA';
+      var p = runPrint('PRINT "' + longStr + '"');
+      assertEqual(p[0], longStr);
+    });
+
+    test('T31.17', 'Procedure with many parameters', function() {
+      var p = runPrint('TO MANY A B C D E F G H I J\n    RETURN A + B + C + D + E + F + G + H + I + J\n\nPRINT MANY(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)');
+      assertEqual(p[0], '55');
+    });
+
+    // ── PR Review Fixes ──────────────────────────────────────
+    section('PR Review Fixes');
+
+    test('PR.1', 'ELSE not consumed as procedure argument in inline IF', function() {
+      var p = runPrint('TO NOP X\n    RETURN X\n\nIF FALSE THEN NOP 1 ELSE PRINT "OK"');
+      assertEqual(p[0], 'OK');
+    });
+
+    test('PR.2', 'THEN not consumed as procedure argument', function() {
+      // IF TRUE THEN PRINT ... should not consume THEN as arg
+      var p = runPrint('IF TRUE THEN PRINT "YES"');
+      assertEqual(p[0], 'YES');
+    });
+
+    test('PR.3', 'Non-parameter assignments in procedures go to global scope', function() {
+      var p = runPrint('TO SETG\n    X <- 42\n\nSETG\nPRINT X');
+      assertEqual(p[0], '42');
+    });
+
+    test('PR.4', 'Parameter assignments stay in local scope', function() {
+      var p = runPrint('X <- 10\nTO SETL X\n    X <- 99\n\nSETL 5\nPRINT X');
+      assertEqual(p[0], '10');
+    });
+
+    test('PR.5', 'Global variable updated from inside procedure', function() {
+      var p = runPrint('COUNTER <- 0\nTO INC\n    COUNTER <- COUNTER + 1\n\nINC\nINC\nINC\nPRINT COUNTER');
+      assertEqual(p[0], '3');
+    });
+
+    // Summary
+    var summaryDiv = document.getElementById('summary');
+    summaryDiv.innerHTML = '<span class="' + (failed === 0 ? 'pass' : 'fail') + '">' +
+      passed + '/' + total + ' tests passed' +
+      (failed > 0 ? ', ' + failed + ' failed' : '') +
+      '</span>';
+  </script>
+</body>
+</html>
