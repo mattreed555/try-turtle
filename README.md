@@ -1,9 +1,9 @@
 # Try Turtle 🐢
 
-[![Live Demo](https://img.shields.io/badge/demo-live-brightgreen)](https://www.tryturtle.org/)
+[![Live Demo](https://img.shields.io/badge/demo-live-brightgreen)](https://try-turtle.mattlreed.site/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**[🚀 Try it live at www.tryturtle.org](https://www.tryturtle.org/)**
+**[🚀 Try it live at try-turtle.mattlreed.site](https://try-turtle.mattlreed.site/)**
 
 A retro-styled web-based turtle graphics interpreter that teaches programming concepts through Logo-like commands. Draw on a virtual canvas by controlling a turtle with simple, intuitive commands in a nostalgic terminal-style interface.
 
@@ -21,7 +21,7 @@ A retro-styled web-based turtle graphics interpreter that teaches programming co
 
 ## 🎮 Quick Start
 
-Visit **[www.tryturtle.org](https://www.tryturtle.org/)** and try drawing a triangle:
+Visit **[try-turtle.mattlreed.site](https://try-turtle.mattlreed.site/)** and try drawing a triangle:
 
 ```logo
 REPEAT 3
@@ -141,6 +141,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ---
 
-**[🐢 Start drawing at www.tryturtle.org](https://www.tryturtle.org/)**
+**[🐢 Start drawing at try-turtle.mattlreed.site](https://try-turtle.mattlreed.site/)**
 
 *Made with ❤️ for learning programming through turtle graphics*

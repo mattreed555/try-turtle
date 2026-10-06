@@ -1,4 +1,4 @@
-https://www.tryturtle.org/
-https://www.tryturtle.org/help.html
-https://www.tryturtle.org/colophon.html
-https://www.tryturtle.org/turtle-graphics-notation.html
+https://try-turtle.mattlreed.site/
+https://try-turtle.mattlreed.site/help.html
+https://try-turtle.mattlreed.site/colophon.html
+https://try-turtle.mattlreed.site/turtle-graphics-notation.html
